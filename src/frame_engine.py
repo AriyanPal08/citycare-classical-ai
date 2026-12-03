@@ -1,21 +1,23 @@
 
 """
 CityCare Hospital Knowledge System
-Part C: Classical AI - Frame Engine
+Classical AI - Frame Engine
 
-Implements:
-- Frames and slots with facets
-- IS-A inheritance
-- Multiple inheritance
-- Local-value precedence
-- Ordered-parent conflict resolution
+Features:
+1. Frames and slots with facets
+2. IS-A inheritance
+3. Multiple inheritance
+4. Ordered-parent conflict resolution
+5. if-needed demons
+6. if-added demons
+7. if-removed demons
 """
 
 from copy import deepcopy
 
 
 class Slot:
-    """Represents a slot and its associated facets."""
+    """A slot containing a value and its associated facets."""
 
     def __init__(
         self,
@@ -24,6 +26,9 @@ class Slot:
         slot_type=None,
         value_range=None,
         cardinality=None,
+        if_needed=None,
+        if_added=None,
+        if_removed=None,
         **facets
     ):
         self.facets = {
@@ -32,11 +37,15 @@ class Slot:
             "type": slot_type,
             "range": value_range,
             "cardinality": cardinality,
+            "if-needed": if_needed,
+            "if-added": if_added,
+            "if-removed": if_removed,
             **facets
         }
 
     def resolve_value(self):
-        """An explicit value takes precedence over a default."""
+        """Explicit value takes precedence over default."""
+
         if self.facets["value"] is not None:
             return self.facets["value"]
 
@@ -46,15 +55,15 @@ class Slot:
         return None
 
     def validate(self, value):
-        """Validate a filler when Python type/range facets are supplied."""
+        """Validate Python type and numerical range."""
 
         expected_type = self.facets.get("python_type")
-        if expected_type is not None:
-            if not isinstance(value, expected_type):
-                raise TypeError(
-                    f"Expected {expected_type.__name__}, "
-                    f"received {type(value).__name__}"
-                )
+
+        if expected_type is not None and not isinstance(value, expected_type):
+            raise TypeError(
+                f"Expected {expected_type.__name__}, "
+                f"received {type(value).__name__}"
+            )
 
         allowed_range = self.facets.get("range")
 
@@ -67,24 +76,21 @@ class Slot:
 
             if not lower <= value <= upper:
                 raise ValueError(
-                    f"Value {value} is outside range "
+                    f"{value} is outside permitted range "
                     f"{allowed_range}"
                 )
 
         return True
 
-    def __repr__(self):
-        return f"Slot({self.facets})"
-
 
 class Frame:
     """
-    Represents a Classical AI frame.
+    A frame with IS-A parents and slot inheritance.
 
-    Conflict-resolution policy:
+    Conflict resolution:
     1. Local slot value wins.
-    2. Otherwise, the first declared parent wins.
-    3. Search continues recursively through that parent.
+    2. First declared parent wins.
+    3. Parent lookup proceeds recursively.
     """
 
     def __init__(self, name, parents=None, slots=None):
@@ -97,66 +103,148 @@ class Frame:
                 self.add_slot(slot_name, slot)
 
     def add_slot(self, slot_name, slot):
-        """Add or replace a local slot."""
-
         if not isinstance(slot, Slot):
-            raise TypeError("Slot definition must be a Slot object.")
+            raise TypeError("A slot must be a Slot object.")
 
         self.slots[slot_name] = slot
 
-    def _lookup(self, slot_name, visited):
-        """Internal recursive lookup with cycle protection."""
+    def _find_slot(self, slot_name, visited=None):
+        """Find the slot definition using ordered inheritance."""
 
-        if self.name in visited:
-            return False, None
+        if visited is None:
+            visited = set()
 
-        visited = visited | {self.name}
+        if id(self) in visited:
+            return None
 
-        # Step 1: Search the current frame.
+        visited = visited | {id(self)}
+
         if slot_name in self.slots:
-            value = self.slots[slot_name].resolve_value()
+            return self.slots[slot_name]
 
-            if value is not None:
-                return True, value
-
-        # Step 2: Search parents in declared order.
         for parent in self.parents:
-            found, value = parent._lookup(slot_name, visited)
+            result = parent._find_slot(slot_name, visited)
 
-            if found:
-                return True, value
+            if result is not None:
+                return result
 
-        return False, None
+        return None
 
     def get(self, slot_name):
         """
-        Retrieve a slot locally or through the IS-A hierarchy.
+        Retrieve a slot.
 
-        The most specific available value wins.
+        If its value is absent and an if-needed demon exists,
+        execute the demon automatically.
         """
 
-        found, value = self._lookup(slot_name, set())
+        slot = self._find_slot(slot_name)
 
-        if not found:
+        if slot is None:
             raise KeyError(
-                f"Slot '{slot_name}' not found in frame '{self.name}'"
+                f"Slot '{slot_name}' not found in {self.name}"
             )
 
-        return value
+        value = slot.resolve_value()
+
+        if value is not None:
+            return value
+
+        demon = slot.facets.get("if-needed")
+
+        if demon is not None:
+            print(f"[IF-NEEDED] Executing for {self.name}.{slot_name}")
+            return demon(self)
+
+        return None
+
+    def add_to_slot(self, slot_name, filler):
+        """
+        Add a filler to a locally defined multi-valued slot.
+
+        The if-added demon runs before the change is committed.
+        A rejection leaves the original slot unchanged.
+        """
+
+        if slot_name not in self.slots:
+            raise KeyError(
+                f"Mutable slot '{slot_name}' must be defined locally "
+                f"in frame '{self.name}'"
+            )
+
+        slot = self.slots[slot_name]
+        current = slot.resolve_value()
+
+        if current is None:
+            current = []
+
+        if not isinstance(current, list):
+            raise TypeError(f"{slot_name} is not a multi-valued slot.")
+
+        slot.validate(filler)
+
+        cardinality = slot.facets.get("cardinality")
+
+        if isinstance(cardinality, tuple):
+            maximum = cardinality[1]
+
+            if maximum is not None and len(current) + 1 > maximum:
+                raise ValueError(
+                    f"Maximum cardinality exceeded for {slot_name}"
+                )
+
+        demon = slot.facets.get("if-added")
+
+        if demon is not None:
+            print(f"[IF-ADDED] Executing for {self.name}.{slot_name}")
+
+            accepted = demon(self, filler, current)
+
+            if accepted is False:
+                raise ValueError(
+                    f"Addition rejected by if-added demon: "
+                    f"{self.name}.{slot_name}"
+                )
+
+        updated = current.copy()
+        updated.append(filler)
+        slot.facets["value"] = updated
+
+    def remove_from_slot(self, slot_name, filler):
+        """
+        Remove a filler.
+
+        The if-removed demon executes after successful removal.
+        """
+
+        if slot_name not in self.slots:
+            raise KeyError(
+                f"Mutable slot '{slot_name}' must be defined locally."
+            )
+
+        slot = self.slots[slot_name]
+        current = slot.resolve_value()
+
+        if not isinstance(current, list):
+            raise TypeError(f"{slot_name} is not a multi-valued slot.")
+
+        if filler not in current:
+            raise ValueError(
+                f"{filler!r} is not present in {slot_name}"
+            )
+
+        updated = current.copy()
+        updated.remove(filler)
+        slot.facets["value"] = updated
+
+        demon = slot.facets.get("if-removed")
+
+        if demon is not None:
+            print(f"[IF-REMOVED] Executing for {self.name}.{slot_name}")
+            demon(self, filler, updated)
 
     def has_slot(self, slot_name):
-        """Check whether a slot exists locally or in an ancestor."""
-
-        try:
-            self.get(slot_name)
-            return True
-        except KeyError:
-            return False
+        return self._find_slot(slot_name) is not None
 
     def __repr__(self):
-        parent_names = [p.name for p in self.parents]
-
-        return (
-            f"Frame(name={self.name!r}, "
-            f"parents={parent_names!r})"
-        )
+        return f"Frame({self.name!r})"
