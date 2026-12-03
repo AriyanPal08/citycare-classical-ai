@@ -1,24 +1,9 @@
 
-"""
-CITYCARE HOSPITAL KNOWLEDGE SYSTEM
-Classical AI - Frame Engine
-
-Features:
-- Frames and slots with facets
-- IS-A inheritance
-- Multiple inheritance
-- Ordered-parent conflict resolution
-- if-needed procedural attachment
-- if-added procedural attachment
-- if-removed procedural attachment
-- Slot validation
-"""
-
 _UNSET = object()
 
 
 class Slot:
-    """Represents a slot with its associated facets."""
+    """Represents a frame slot and its associated facets."""
 
     def __init__(
         self,
@@ -47,12 +32,11 @@ class Slot:
             "if-needed": if_needed,
             "if-added": if_added,
             "if-removed": if_removed,
-            **extra_facets
+            **extra_facets,
         }
 
     def resolve(self):
-        """Return (found, value), distinguishing missing from None."""
-
+        """Return the explicit value, otherwise the default."""
         if self.facets["value"] is not _UNSET:
             return True, self.facets["value"]
 
@@ -62,43 +46,37 @@ class Slot:
         return False, None
 
     def validate_filler(self, value):
-        """Validate an individual slot filler."""
-
+        """Validate an individual filler in a multi-valued slot."""
         if value is None:
             return True
 
         expected_type = self.facets.get("item_type")
 
-        if expected_type is not None and not isinstance(
-            value, expected_type
-        ):
+        if expected_type is not None and not isinstance(value, expected_type):
             raise TypeError(
-                f"Expected filler of type {expected_type.__name__}"
+                f"Expected list item of type {expected_type}, "
+                f"got {type(value).__name__}"
             )
 
         return True
 
     def validate(self, value):
-        """Validate a slot value using its type and range facets."""
-
+        """Validate a slot value against its declared facets."""
         if value is None:
             return True
 
         expected_type = self.facets.get("python_type")
 
-        if expected_type is not None and not isinstance(
-            value, expected_type
-        ):
+        if expected_type is not None and not isinstance(value, expected_type):
             raise TypeError(
-                f"Expected {expected_type.__name__}, "
-                f"received {type(value).__name__}"
+                f"Expected {expected_type}, got {type(value).__name__}"
             )
 
         allowed = self.facets.get("allowed_values")
 
         if allowed is not None and value not in allowed:
             raise ValueError(
-                f"{value!r} is not in permitted values {allowed}"
+                f"{value!r} is not an allowed value. Allowed: {allowed}"
             )
 
         allowed_range = self.facets.get("range")
@@ -111,10 +89,10 @@ class Slot:
             lower, upper = allowed_range
 
             if lower is not None and value < lower:
-                raise ValueError("Value is below permitted range")
+                raise ValueError(f"{value} is below minimum {lower}")
 
             if upper is not None and value > upper:
-                raise ValueError("Value is above permitted range")
+                raise ValueError(f"{value} exceeds maximum {upper}")
 
         if isinstance(value, list):
             cardinality = self.facets.get("cardinality")
@@ -123,10 +101,14 @@ class Slot:
                 minimum, maximum = cardinality
 
                 if len(value) < minimum:
-                    raise ValueError("Minimum cardinality not satisfied")
+                    raise ValueError(
+                        f"Minimum cardinality is {minimum}"
+                    )
 
                 if maximum is not None and len(value) > maximum:
-                    raise ValueError("Maximum cardinality exceeded")
+                    raise ValueError(
+                        f"Maximum cardinality is {maximum}"
+                    )
 
             for filler in value:
                 self.validate_filler(filler)
@@ -135,14 +117,7 @@ class Slot:
 
 
 class Frame:
-    """
-    Classical AI frame.
-
-    Multiple inheritance policy:
-    1. A local value takes precedence.
-    2. Otherwise, the first declared parent takes precedence.
-    3. Parent inheritance is searched recursively.
-    """
+    """A frame with inheritance, slots, facets and demons."""
 
     def __init__(self, name, parents=None, slots=None):
         self.name = name
@@ -153,15 +128,13 @@ class Frame:
             if not isinstance(parent, Frame):
                 raise TypeError("Every parent must be a Frame")
 
-        if slots:
-            for slot_name, slot in slots.items():
-                self.add_slot(slot_name, slot)
+        for slot_name, slot in (slots or {}).items():
+            self.add_slot(slot_name, slot)
 
     def add_slot(self, slot_name, slot):
-        """Add a local slot."""
-
+        """Add a locally defined slot."""
         if not isinstance(slot, Slot):
-            raise TypeError("Slot definition must be a Slot")
+            raise TypeError("slot must be a Slot object")
 
         found, value = slot.resolve()
 
@@ -170,8 +143,16 @@ class Frame:
 
         self.slots[slot_name] = slot
 
-    def _lookup(self, slot_name, visited=None):
-        """Recursive slot lookup with cycle protection."""
+    def _lookup(self, slot_name, visited=None, requester=None):
+        """
+        Search locally and then through parent frames.
+
+        requester preserves the original frame instance while searching
+        inherited slot definitions. This is essential for inherited
+        if-needed demons that depend on instance-specific values.
+        """
+        if requester is None:
+            requester = self
 
         if visited is None:
             visited = set()
@@ -181,27 +162,27 @@ class Frame:
 
         visited = visited | {id(self)}
 
-        # First: inspect the current frame.
         if slot_name in self.slots:
             slot = self.slots[slot_name]
-
             found, value = slot.resolve()
 
             if found:
                 return True, value
 
-            # Execute if-needed when no stored/default value exists.
             demon = slot.facets.get("if-needed")
 
             if demon is not None:
                 print(
-                    f"[IF-NEEDED] {self.name}.{slot_name}"
+                    f"[IF-NEEDED] {requester.name}.{slot_name}"
                 )
-                return True, demon(self)
+                return True, demon(requester)
 
-        # Second: inspect parents in declared order.
         for parent in self.parents:
-            found, value = parent._lookup(slot_name, visited)
+            found, value = parent._lookup(
+                slot_name,
+                visited,
+                requester
+            )
 
             if found:
                 return True, value
@@ -209,8 +190,7 @@ class Frame:
         return False, None
 
     def get(self, slot_name):
-        """Retrieve a local or inherited slot value."""
-
+        """Retrieve a slot using inheritance."""
         found, value = self._lookup(slot_name)
 
         if not found:
@@ -221,8 +201,7 @@ class Frame:
         return value
 
     def _find_definition(self, slot_name, visited=None):
-        """Find the nearest slot definition in the hierarchy."""
-
+        """Find the first inherited definition of a slot."""
         if visited is None:
             visited = set()
 
@@ -235,16 +214,21 @@ class Frame:
             return self.slots[slot_name]
 
         for parent in self.parents:
-            result = parent._find_definition(slot_name, visited)
+            definition = parent._find_definition(
+                slot_name,
+                visited
+            )
 
-            if result is not None:
-                return result
+            if definition is not None:
+                return definition
 
         return None
 
     def _ensure_local_slot(self, slot_name):
-        """Copy an inherited slot definition before modifying it."""
-
+        """
+        Create a local copy of an inherited slot before modifying it.
+        This prevents accidental modification of the parent frame.
+        """
         if slot_name in self.slots:
             return self.slots[slot_name]
 
@@ -252,54 +236,69 @@ class Frame:
 
         if inherited is None:
             raise KeyError(
-                f"Slot '{slot_name}' does not exist in {self.name}"
+                f"Slot '{slot_name}' not found in {self.name}"
             )
 
-        local_copy = Slot()
-        local_copy.facets = inherited.facets.copy()
+        copied_facets = dict(inherited.facets)
+        self.slots[slot_name] = Slot(**{
+            "value": copied_facets["value"],
+            "default": copied_facets["default"],
+            "slot_type": copied_facets["type"],
+            "value_range": copied_facets["range"],
+            "cardinality": copied_facets["cardinality"],
+            "python_type": copied_facets["python_type"],
+            "item_type": copied_facets["item_type"],
+            "allowed_values": copied_facets["allowed_values"],
+            "if_needed": copied_facets["if-needed"],
+            "if_added": copied_facets["if-added"],
+            "if_removed": copied_facets["if-removed"],
+            **{
+                key: value
+                for key, value in copied_facets.items()
+                if key not in {
+                    "value",
+                    "default",
+                    "type",
+                    "range",
+                    "cardinality",
+                    "python_type",
+                    "item_type",
+                    "allowed_values",
+                    "if-needed",
+                    "if-added",
+                    "if-removed",
+                }
+            },
+        })
 
-        self.slots[slot_name] = local_copy
-
-        return local_copy
+        return self.slots[slot_name]
 
     def set(self, slot_name, value):
-        """Set a local value or create a local override."""
-
+        """Set or override a slot value."""
         slot = self._ensure_local_slot(slot_name)
-
         slot.validate(value)
 
         slot.facets["value"] = value
         slot.facets["default"] = _UNSET
 
+        return value
+
     def add_to_slot(self, slot_name, filler):
-        """
-        Add a filler to a multi-valued slot.
-
-        Execution order:
-        1. Validate filler type.
-        2. Execute if-added demon.
-        3. Check cardinality.
-        4. Commit the addition.
-        """
-
+        """Add a filler and execute the if-added demon."""
         slot = self._ensure_local_slot(slot_name)
 
         found, current = slot.resolve()
 
-        if not found or current is None:
+        if not found:
             current = []
 
         if not isinstance(current, list):
             raise TypeError(
-                f"{slot_name} is not a multi-valued slot"
+                f"Slot '{slot_name}' is not multi-valued"
             )
-
-        current = list(current)
 
         slot.validate_filler(filler)
 
-        # Execute the procedural attachment before cardinality check.
         demon = slot.facets.get("if-added")
 
         if demon is not None:
@@ -310,86 +309,64 @@ class Frame:
             accepted = demon(self, filler, current)
 
             if accepted is False:
-                raise ValueError(
-                    f"Addition rejected by if-added demon: "
-                    f"{self.name}.{slot_name}"
+                print(
+                    f"[REJECTED] Addition to {self.name}.{slot_name}"
                 )
+                return False
 
         updated = current + [filler]
-
         slot.validate(updated)
 
         slot.facets["value"] = updated
         slot.facets["default"] = _UNSET
 
-    def remove_from_slot(self, slot_name, filler):
-        """
-        Remove a filler and execute if-removed automatically.
-        """
+        return True
 
+    def remove_from_slot(self, slot_name, filler):
+        """Remove a filler and execute the if-removed demon."""
         slot = self._ensure_local_slot(slot_name)
 
         found, current = slot.resolve()
 
         if not found or not isinstance(current, list):
             raise TypeError(
-                f"{slot_name} is not a multi-valued slot"
+                f"Slot '{slot_name}' is not a populated list"
             )
 
         if filler not in current:
-            raise ValueError(
-                f"Filler not found in {slot_name}"
-            )
+            return False
 
         updated = list(current)
         updated.remove(filler)
 
         slot.validate(updated)
 
-        # Commit removal.
         slot.facets["value"] = updated
         slot.facets["default"] = _UNSET
 
-        # Execute the procedural attachment.
         demon = slot.facets.get("if-removed")
 
         if demon is not None:
             print(
                 f"[IF-REMOVED] {self.name}.{slot_name}"
             )
-
             demon(self, filler, updated)
 
-    def has_slot(self, slot_name):
-        """Check whether a slot exists in the inheritance hierarchy."""
+        return True
 
+    def has_slot(self, slot_name):
+        """Check whether a slot exists locally or through inheritance."""
         return self._find_definition(slot_name) is not None
 
     def is_a(self, frame_name):
-        """Check whether this frame belongs to a class in its IS-A chain."""
-
+        """Check whether this frame belongs to a parent hierarchy."""
         if self.name == frame_name:
             return True
 
-        visited = set()
-
-        def search(frame):
-            if id(frame) in visited:
-                return False
-
-            visited.add(id(frame))
-
-            if frame.name == frame_name:
-                return True
-
-            return any(search(parent) for parent in frame.parents)
-
-        return any(search(parent) for parent in self.parents)
+        return any(
+            parent.is_a(frame_name)
+            for parent in self.parents
+        )
 
     def __repr__(self):
-        parent_names = [parent.name for parent in self.parents]
-
-        return (
-            f"Frame(name={self.name!r}, "
-            f"parents={parent_names!r})"
-        )
+        return f"Frame({self.name!r})"

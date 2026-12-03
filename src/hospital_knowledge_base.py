@@ -1,60 +1,42 @@
 
-"""
-CITYCARE HOSPITAL KNOWLEDGE BASE
-
-Part A:
-- 14 class frames
-- 5 principal instance frames
-- Inherited defaults and exceptions
-- Frame-valued slots
-- Three procedural attachments
-- Multiple inheritance
-
-All data is fictional and used for academic demonstration.
-"""
-
 from datetime import date
 
 from src.frame_engine import Frame, Slot
 
 
-# =====================================================
-# PROCEDURAL ATTACHMENT FUNCTIONS
-# =====================================================
+# ============================================================
+# PART 1: DEMONS
+# ============================================================
 
 def calculate_length_of_stay(patient):
-    """Calculate billable stay from admission and discharge dates."""
-
+    """Calculate the number of billable hospital days."""
     admission = patient.get("admission_date")
     discharge = patient.get("discharge_date")
 
     if not isinstance(admission, date):
-        raise ValueError("Admission date is required")
+        raise ValueError("A valid admission date is required.")
 
     if not isinstance(discharge, date):
-        raise ValueError("Discharge date is required")
+        raise ValueError("A valid discharge date is required.")
 
     days = (discharge - admission).days
 
     if days < 0:
-        raise ValueError("Discharge cannot precede admission")
+        raise ValueError("Discharge date cannot precede admission date.")
 
-    # Minimum one billable day for same-day admission/discharge.
     return max(1, days)
 
 
 def calculate_co_pay(patient):
-    """Conditional default based on insurance status."""
-
+    """Calculate the insured patient's co-payment percentage."""
     if patient.get("insurance") is True:
         return 0.20
 
-    return 1.00
+    return 1.0
 
 
 def calculate_total_bill(patient):
     """Calculate the patient's total bed charge."""
-
     days = patient.get("length_of_stay")
     daily_charge = patient.get("daily_bed_charge")
     co_pay = patient.get("co_pay")
@@ -63,53 +45,41 @@ def calculate_total_bill(patient):
 
 
 def calculate_available_beds(ward):
-    """Compute available beds from ward capacity and occupancy."""
-
+    """Calculate the number of unoccupied beds."""
     capacity = ward.get("capacity")
-    occupied = len(ward.get("beds_occupied"))
+    occupied = ward.get("beds_occupied")
 
-    return capacity - occupied
+    return capacity - len(occupied)
 
 
 def check_ward_capacity(ward, new_bed, current_beds):
-    """
-    if-added demon.
-
-    Reject a bed addition when:
-    - Ward capacity has been reached.
-    - The proposed bed belongs to another ward.
-    """
-
+    """IF-ADDED demon: prevent a ward from exceeding its capacity."""
     capacity = ward.get("capacity")
 
     if len(current_beds) >= capacity:
         print(
-            f"[REJECTED] {ward.name} has reached "
-            f"its capacity of {capacity}."
+            f"[REJECTED] {ward.name} is full. "
+            f"Capacity: {capacity} beds."
         )
         return False
 
     if new_bed.get("located_in") is not ward:
-        print("[REJECTED] Bed belongs to another ward.")
+        print(
+            f"[REJECTED] {new_bed.name} does not belong to "
+            f"{ward.name}."
+        )
         return False
-
-    print(
-        f"[ACCEPTED] {new_bed.get('bed_id')} "
-        f"can be assigned to {ward.name}."
-    )
 
     new_bed.set("bed_status", "Occupied")
 
+    print(
+        f"[ACCEPTED] {new_bed.name} can be assigned to {ward.name}."
+    )
     return True
 
 
 def release_bed(ward, removed_bed, remaining_beds):
-    """
-    if-removed demon.
-
-    Release the bed and clear the patient's bed association.
-    """
-
+    """IF-REMOVED demon: release a bed and update patient assignment."""
     removed_bed.set("bed_status", "Available")
 
     patient = removed_bed.get("occupied_by")
@@ -119,106 +89,102 @@ def release_bed(ward, removed_bed, remaining_beds):
 
     removed_bed.set("occupied_by", None)
 
-    available = ward.get("capacity") - len(remaining_beds)
+    print(
+        f"[RELEASED] {removed_bed.name} is now available in {ward.name}."
+    )
 
-    print(f"[DISCHARGE] Bed {removed_bed.get('bed_id')} released.")
-    print(f"[WARD] Available beds: {available}")
+    print(
+        f"[AVAILABLE] Beds remaining: "
+        f"{calculate_available_beds(ward)}"
+    )
 
 
-# =====================================================
-# BUILD THE COMPLETE KNOWLEDGE BASE
-# =====================================================
+# ============================================================
+# PART 2: CLASS FRAMES
+# ============================================================
 
 def build_hospital_knowledge_base():
 
-    # -------------------------------------------------
-    # 1. PERSON
-    # -------------------------------------------------
+    classes = {}
 
-    Person = Frame(
+    # --------------------------------------------------------
+    # Person
+    # --------------------------------------------------------
+
+    classes["Person"] = Frame(
         "Person",
         slots={
             "person_id": Slot(
                 slot_type="String",
-                python_type=str,
-                required=True
+                python_type=str
             ),
             "name": Slot(
                 slot_type="String",
-                python_type=str,
-                required=True
+                python_type=str
             ),
             "age": Slot(
                 default=0,
                 slot_type="Integer",
-                python_type=int,
-                value_range=(0, 120)
+                value_range=(0, 120),
+                python_type=int
             ),
             "gender": Slot(
-                default="Unspecified",
                 slot_type="String",
                 python_type=str
             ),
-            "contact_number": Slot(
-                default="Not provided",
+            "contact": Slot(
                 slot_type="String",
                 python_type=str
-            )
+            ),
         }
     )
 
-    # -------------------------------------------------
-    # 2. PATIENT
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # Patient
+    # --------------------------------------------------------
 
-    Patient = Frame(
+    classes["Patient"] = Frame(
         "Patient",
-        parents=[Person],
+        parents=[classes["Person"]],
         slots={
             "patient_id": Slot(
                 slot_type="String",
-                python_type=str,
-                required=True
+                python_type=str
             ),
             "visitors_allowed": Slot(
                 default=2,
                 slot_type="Integer",
-                python_type=int,
-                value_range=(0, 10)
+                value_range=(0, 20),
+                python_type=int
             ),
             "can_view_records": Slot(
                 default="own_only",
-                slot_type="AccessPolicy",
-                allowed_values=["own_only", "all_patients"]
+                slot_type="String"
             ),
             "medical_history": Slot(
                 default=[],
-                slot_type="List of medical records",
-                item_type=str,
-                cardinality=(0, None)
+                slot_type="List",
+                cardinality=(0, None),
+                item_type=Frame
             ),
             "assigned_doctor": Slot(
-                default=None,
-                slot_type="Doctor frame",
-                python_type=Frame,
-                cardinality=(0, 1)
+                slot_type="Frame",
+                python_type=Frame
             ),
             "admitted_to": Slot(
-                default=None,
-                slot_type="Ward frame",
-                python_type=Frame,
-                cardinality=(0, 1)
-            )
+                slot_type="Frame",
+                python_type=Frame
+            ),
         }
     )
 
-    # -------------------------------------------------
-    # 3. OUTPATIENT
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # OutPatient
+    # --------------------------------------------------------
 
-    OutPatient = Frame(
+    classes["OutPatient"] = Frame(
         "OutPatient",
-        parents=[Patient],
+        parents=[classes["Patient"]],
         slots={
             "appointment_required": Slot(
                 default=True,
@@ -227,26 +193,26 @@ def build_hospital_knowledge_base():
             ),
             "consultation_fee": Slot(
                 default=500,
-                slot_type="Integer",
-                python_type=int,
-                value_range=(0, None)
-            )
+                slot_type="Currency",
+                value_range=(0, None),
+                python_type=(int, float)
+            ),
         }
     )
 
-    # -------------------------------------------------
-    # 4. INPATIENT
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # InPatient
+    # --------------------------------------------------------
 
-    InPatient = Frame(
+    classes["InPatient"] = Frame(
         "InPatient",
-        parents=[Patient],
+        parents=[classes["Patient"]],
         slots={
             "daily_bed_charge": Slot(
                 default=3000,
-                slot_type="Integer",
-                python_type=int,
-                value_range=(0, None)
+                slot_type="Currency",
+                value_range=(0, None),
+                python_type=(int, float)
             ),
             "insurance": Slot(
                 default=False,
@@ -255,20 +221,17 @@ def build_hospital_knowledge_base():
             ),
             "co_pay": Slot(
                 slot_type="Percentage",
-                value_range=(0.0, 1.0),
+                value_range=(0, 1),
+                python_type=(int, float),
                 if_needed=calculate_co_pay
             ),
             "attending_doctor": Slot(
-                default=None,
-                slot_type="Doctor frame",
-                python_type=Frame,
-                cardinality=(0, 1)
+                slot_type="Frame",
+                python_type=Frame
             ),
             "assigned_bed": Slot(
-                default=None,
-                slot_type="Bed frame",
-                python_type=Frame,
-                cardinality=(0, 1)
+                slot_type="Frame",
+                python_type=Frame
             ),
             "admission_date": Slot(
                 slot_type="Date",
@@ -277,37 +240,36 @@ def build_hospital_knowledge_base():
             ),
             "discharge_date": Slot(
                 default=None,
-                slot_type="Date",
-                python_type=date
+                slot_type="Date"
             ),
             "length_of_stay": Slot(
-                slot_type="Computed Integer",
-                python_type=int,
+                slot_type="Integer",
                 value_range=(1, None),
+                python_type=int,
                 if_needed=calculate_length_of_stay
             ),
             "total_bill": Slot(
-                slot_type="Computed Currency",
-                python_type=float,
+                slot_type="Currency",
                 value_range=(0, None),
+                python_type=(int, float),
                 if_needed=calculate_total_bill
-            )
+            ),
         }
     )
 
-    # -------------------------------------------------
-    # 5. ICU PATIENT
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # ICUPatient
+    # --------------------------------------------------------
 
-    ICUPatient = Frame(
+    classes["ICUPatient"] = Frame(
         "ICUPatient",
-        parents=[InPatient],
+        parents=[classes["InPatient"]],
         slots={
             "visitors_allowed": Slot(
                 default=1,
                 slot_type="Integer",
-                python_type=int,
-                value_range=(0, 1)
+                value_range=(0, 20),
+                python_type=int
             ),
             "monitoring_required": Slot(
                 default=True,
@@ -315,458 +277,373 @@ def build_hospital_knowledge_base():
                 python_type=bool
             ),
             "nurse_assigned": Slot(
-                default=None,
-                slot_type="Nurse frame",
+                slot_type="Frame",
                 python_type=Frame
             ),
             "life_support_required": Slot(
                 default=False,
                 slot_type="Boolean",
                 python_type=bool
-            )
+            ),
         }
     )
 
-    # -------------------------------------------------
-    # 6. HOSPITAL STAFF
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # HospitalStaff
+    # --------------------------------------------------------
 
-    HospitalStaff = Frame(
+    classes["HospitalStaff"] = Frame(
         "HospitalStaff",
-        parents=[Person],
+        parents=[classes["Person"]],
         slots={
             "employee_id": Slot(
                 slot_type="String",
-                python_type=str,
-                required=True
+                python_type=str
             ),
             "department": Slot(
-                default=None,
-                slot_type="Department frame",
+                slot_type="Frame",
                 python_type=Frame
             ),
             "can_view_records": Slot(
                 default="all_patients",
-                slot_type="AccessPolicy",
-                allowed_values=["own_only", "all_patients"]
+                slot_type="String"
             ),
             "salary": Slot(
-                default=0,
-                slot_type="Number",
-                python_type=(int, float),
-                value_range=(0, None)
+                slot_type="Currency",
+                value_range=(0, None),
+                python_type=(int, float)
             ),
             "designation": Slot(
-                default="Staff",
                 slot_type="String",
                 python_type=str
-            )
+            ),
         }
     )
 
-    # -------------------------------------------------
-    # 7. DOCTOR
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # Doctor
+    # --------------------------------------------------------
 
-    Doctor = Frame(
+    classes["Doctor"] = Frame(
         "Doctor",
-        parents=[HospitalStaff],
+        parents=[classes["HospitalStaff"]],
         slots={
             "specialization": Slot(
-                default="General Medicine",
                 slot_type="String",
                 python_type=str
             ),
             "department": Slot(
-                slot_type="Department frame",
+                slot_type="Frame",
                 python_type=Frame,
                 cardinality=(1, 1),
                 required=True
             ),
             "treats": Slot(
                 default=[],
-                slot_type="List of Patient frames",
-                item_type=Frame,
-                cardinality=(0, None)
+                slot_type="List",
+                cardinality=(0, None),
+                item_type=Frame
             ),
             "license_number": Slot(
                 slot_type="String",
-                python_type=str,
-                required=True
-            )
+                python_type=str
+            ),
         }
     )
 
-    # -------------------------------------------------
-    # 8. NURSE
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # Nurse
+    # --------------------------------------------------------
 
-    Nurse = Frame(
+    classes["Nurse"] = Frame(
         "Nurse",
-        parents=[HospitalStaff],
+        parents=[classes["HospitalStaff"]],
         slots={
+            "shift": Slot(
+                slot_type="String",
+                allowed_values=["Morning", "Evening", "Night"]
+            ),
             "assigned_ward": Slot(
-                default=None,
-                slot_type="Ward frame",
+                slot_type="Frame",
                 python_type=Frame
             ),
-            "shift": Slot(
-                default="Day",
-                slot_type="String",
-                allowed_values=["Day", "Night", "Rotational"]
-            ),
-            "assigned_patients": Slot(
-                default=[],
-                slot_type="List of Patient frames",
-                item_type=Frame,
-                cardinality=(0, None)
-            )
         }
     )
 
-    # -------------------------------------------------
-    # 9. ADMIN STAFF
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # AdminStaff
+    # --------------------------------------------------------
 
-    AdminStaff = Frame(
+    classes["AdminStaff"] = Frame(
         "AdminStaff",
-        parents=[HospitalStaff],
+        parents=[classes["HospitalStaff"]],
         slots={
             "administrative_role": Slot(
-                default="Reception",
                 slot_type="String",
                 python_type=str
             ),
-            "manages_appointments": Slot(
-                default=True,
-                slot_type="Boolean",
-                python_type=bool
-            ),
-            "manages_billing": Slot(
-                default=False,
-                slot_type="Boolean",
-                python_type=bool
-            )
         }
     )
 
-    # -------------------------------------------------
-    # 10. STAFF PATIENT - MULTIPLE INHERITANCE
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # StaffPatient: multiple inheritance
+    # --------------------------------------------------------
 
-    StaffPatient = Frame(
+    classes["StaffPatient"] = Frame(
         "StaffPatient",
-        parents=[HospitalStaff, Patient],
+        parents=[
+            classes["HospitalStaff"],
+            classes["Patient"]
+        ],
         slots={
             "can_view_records": Slot(
                 default="own_only",
-                slot_type="AccessPolicy",
-                allowed_values=["own_only", "all_patients"],
-                conflict_resolution="Explicit local override"
+                slot_type="String"
             ),
             "staff_discount": Slot(
                 default=0.10,
                 slot_type="Percentage",
-                value_range=(0.0, 1.0)
-            )
+                value_range=(0, 1),
+                python_type=(int, float)
+            ),
         }
     )
 
-    # -------------------------------------------------
-    # 11. WARD
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # Ward
+    # --------------------------------------------------------
 
-    Ward = Frame(
+    classes["Ward"] = Frame(
         "Ward",
         slots={
             "ward_id": Slot(
                 slot_type="String",
-                python_type=str,
-                required=True
+                python_type=str
             ),
             "ward_name": Slot(
-                slot_type="String",
-                python_type=str,
-                required=True
-            ),
-            "ward_type": Slot(
-                default="General",
                 slot_type="String",
                 python_type=str
             ),
             "capacity": Slot(
-                default=20,
+                default=2,
                 slot_type="Integer",
-                python_type=int,
-                value_range=(1, None)
+                value_range=(1, None),
+                python_type=int
             ),
             "beds_occupied": Slot(
                 default=[],
-                slot_type="List of Bed frames",
-                item_type=Frame,
+                slot_type="List",
                 cardinality=(0, None),
+                item_type=Frame,
                 if_added=check_ward_capacity,
                 if_removed=release_bed
             ),
-            "available_beds": Slot(
-                slot_type="Computed Integer",
-                python_type=int,
-                value_range=(0, None),
-                if_needed=calculate_available_beds
-            ),
             "department": Slot(
-                default=None,
-                slot_type="Department frame",
+                slot_type="Frame",
                 python_type=Frame
-            )
+            ),
         }
     )
 
-    # -------------------------------------------------
-    # 12. BED
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # Bed
+    # --------------------------------------------------------
 
-    Bed = Frame(
+    classes["Bed"] = Frame(
         "Bed",
         slots={
             "bed_id": Slot(
                 slot_type="String",
-                python_type=str,
-                required=True
+                python_type=str
             ),
             "bed_status": Slot(
                 default="Available",
                 slot_type="String",
-                allowed_values=["Available", "Occupied"]
-            ),
-            "bed_type": Slot(
-                default="Standard",
-                slot_type="String",
-                allowed_values=["Standard", "ICU"]
+                allowed_values=["Available", "Occupied", "Maintenance"]
             ),
             "located_in": Slot(
-                slot_type="Ward frame",
+                slot_type="Frame",
                 python_type=Frame,
-                cardinality=(1, 1)
+                required=True
             ),
             "occupied_by": Slot(
-                default=None,
-                slot_type="InPatient frame",
-                python_type=Frame,
-                cardinality=(0, 1)
-            )
+                slot_type="Frame",
+                python_type=Frame
+            ),
         }
     )
 
-    # -------------------------------------------------
-    # 13. DEPARTMENT
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # Department
+    # --------------------------------------------------------
 
-    Department = Frame(
+    classes["Department"] = Frame(
         "Department",
         slots={
             "department_id": Slot(
                 slot_type="String",
-                python_type=str,
-                required=True
+                python_type=str
             ),
             "department_name": Slot(
                 slot_type="String",
-                python_type=str,
-                required=True
+                python_type=str
             ),
             "doctors": Slot(
                 default=[],
-                slot_type="List of Doctor frames",
-                item_type=Frame,
-                cardinality=(0, None)
+                slot_type="List",
+                cardinality=(0, None),
+                item_type=Frame
             ),
-            "nurses": Slot(
+            "wards": Slot(
                 default=[],
-                slot_type="List of Nurse frames",
-                item_type=Frame,
-                cardinality=(0, None)
+                slot_type="List",
+                cardinality=(0, None),
+                item_type=Frame
             ),
-            "head_doctor": Slot(
-                default=None,
-                slot_type="Doctor frame",
-                python_type=Frame
-            )
         }
     )
 
-    # -------------------------------------------------
-    # 14. APPOINTMENT
-    # -------------------------------------------------
+    # --------------------------------------------------------
+    # Appointment
+    # --------------------------------------------------------
 
-    Appointment = Frame(
+    classes["Appointment"] = Frame(
         "Appointment",
         slots={
             "appointment_id": Slot(
                 slot_type="String",
-                python_type=str,
-                required=True
+                python_type=str
             ),
             "patient": Slot(
-                slot_type="Patient frame",
+                slot_type="Frame",
                 python_type=Frame,
-                cardinality=(1, 1)
+                required=True
             ),
             "doctor": Slot(
-                slot_type="Doctor frame",
+                slot_type="Frame",
                 python_type=Frame,
-                cardinality=(1, 1)
+                required=True
             ),
             "appointment_date": Slot(
                 slot_type="Date",
-                python_type=date,
-                required=True
+                python_type=date
             ),
-            "status": Slot(
+            "appointment_status": Slot(
                 default="Scheduled",
                 slot_type="String",
                 allowed_values=[
-                    "Scheduled", "Completed", "Cancelled"
+                    "Scheduled",
+                    "Completed",
+                    "Cancelled"
                 ]
-            )
+            ),
         }
     )
 
-    # =================================================
-    # INSTANCE FRAMES
-    # =================================================
+    # ========================================================
+    # PART 3: INSTANCE FRAMES
+    # ========================================================
 
-    # Instance 1: Cardiology Department
+    instances = {}
 
-    Cardiology = Frame(
+    # Department instance
+
+    instances["Cardiology"] = Frame(
         "Cardiology",
-        parents=[Department],
+        parents=[classes["Department"]],
         slots={
-            "department_id": Slot(value="D01", python_type=str),
-            "department_name": Slot(value="Cardiology", python_type=str)
+            "department_id": Slot(value="D01"),
+            "department_name": Slot(value="Cardiology"),
         }
     )
 
-    # Instance 2: Dr Mehta
+    # Doctor instance
 
-    Dr_Mehta = Frame(
+    instances["Dr_Mehta"] = Frame(
         "Dr_Mehta",
-        parents=[Doctor],
+        parents=[classes["Doctor"]],
         slots={
-            "person_id": Slot(value="P101", python_type=str),
-            "employee_id": Slot(value="E101", python_type=str),
-            "name": Slot(value="Dr Mehta", python_type=str),
-            "age": Slot(value=45, python_type=int),
-            "specialization": Slot(
-                value="Cardiology",
-                python_type=str
-            ),
-            "department": Slot(value=Cardiology, python_type=Frame),
-            "license_number": Slot(value="MED101", python_type=str)
+            "person_id": Slot(value="P101"),
+            "employee_id": Slot(value="E101"),
+            "name": Slot(value="Dr Mehta"),
+            "age": Slot(value=45),
+            "designation": Slot(value="Senior Consultant"),
+            "specialization": Slot(value="Cardiology"),
+            "department": Slot(value=instances["Cardiology"]),
+            "license_number": Slot(value="MED-101"),
         }
     )
 
-    # Instance 3: Ward B2
+    # ICU Ward instance
 
-    Ward_B2 = Frame(
+    instances["Ward_B2"] = Frame(
         "Ward_B2",
-        parents=[Ward],
+        parents=[classes["Ward"]],
         slots={
-            "ward_id": Slot(value="W02", python_type=str),
-            "ward_name": Slot(value="ICU Ward B2", python_type=str),
-            "ward_type": Slot(value="ICU", python_type=str),
-            "capacity": Slot(
-                value=2,
-                python_type=int,
-                value_range=(1, None)
-            ),
-            "department": Slot(value=Cardiology, python_type=Frame)
+            "ward_id": Slot(value="W-B2"),
+            "ward_name": Slot(value="ICU Ward B2"),
+            "capacity": Slot(value=2),
+            "department": Slot(value=instances["Cardiology"]),
         }
     )
 
-    # Instance 4: Ravi Sharma - ICU Patient
+    # ICU Patient instance
 
-    Ravi_ICU = Frame(
+    instances["Ravi_ICU"] = Frame(
         "Ravi_ICU",
-        parents=[ICUPatient],
+        parents=[classes["ICUPatient"]],
         slots={
-            "person_id": Slot(value="P201", python_type=str),
-            "patient_id": Slot(value="PAT201", python_type=str),
-            "name": Slot(value="Ravi Sharma", python_type=str),
-            "age": Slot(value=35, python_type=int),
-            "insurance": Slot(value=True, python_type=bool),
-            "attending_doctor": Slot(value=Dr_Mehta, python_type=Frame),
-            "assigned_bed": Slot(default=None, python_type=Frame),
-            "admitted_to": Slot(value=Ward_B2, python_type=Frame),
-            "admission_date": Slot(
-                value=date(2026, 12, 1),
-                python_type=date
-            ),
-            "discharge_date": Slot(
-                value=date(2026, 12, 3),
-                python_type=date
-            )
+            "person_id": Slot(value="P201"),
+            "patient_id": Slot(value="PT201"),
+            "name": Slot(value="Ravi Sharma"),
+            "age": Slot(value=35),
+            "insurance": Slot(value=True),
+            "admission_date": Slot(value=date(2026, 12, 1)),
+            "discharge_date": Slot(value=date(2026, 12, 3)),
+            "assigned_doctor": Slot(value=instances["Dr_Mehta"]),
+            "attending_doctor": Slot(value=instances["Dr_Mehta"]),
+            "admitted_to": Slot(value=instances["Ward_B2"]),
         }
     )
 
-    # Instance 5: Bed B2-01
+    # Bed instance
 
-    Bed_B2_01 = Frame(
+    instances["Bed_B2_01"] = Frame(
         "Bed_B2_01",
-        parents=[Bed],
+        parents=[classes["Bed"]],
         slots={
-            "bed_id": Slot(value="B2-01", python_type=str),
-            "bed_status": Slot(value="Available"),
-            "bed_type": Slot(value="ICU"),
-            "located_in": Slot(value=Ward_B2, python_type=Frame),
-            "occupied_by": Slot(value=Ravi_ICU, python_type=Frame)
+            "bed_id": Slot(value="B2-01"),
+            "located_in": Slot(value=instances["Ward_B2"]),
+            "occupied_by": Slot(value=instances["Ravi_ICU"]),
         }
     )
 
-    # =================================================
-    # ESTABLISH RELATIONSHIPS
-    # =================================================
+    # Establish relationships between instances.
 
-    # Doctor treats Ravi.
-    Dr_Mehta.add_to_slot("treats", Ravi_ICU)
+    instances["Dr_Mehta"].add_to_slot(
+        "treats",
+        instances["Ravi_ICU"]
+    )
 
-    # Department contains Dr Mehta.
-    Cardiology.add_to_slot("doctors", Dr_Mehta)
+    instances["Cardiology"].add_to_slot(
+        "doctors",
+        instances["Dr_Mehta"]
+    )
 
-    # Ward contains Bed B2-01.
-    Ward_B2.add_to_slot("beds_occupied", Bed_B2_01)
+    instances["Cardiology"].add_to_slot(
+        "wards",
+        instances["Ward_B2"]
+    )
 
-    # Ravi is assigned to Bed B2-01.
-    Ravi_ICU.set("assigned_bed", Bed_B2_01)
+    instances["Ravi_ICU"].set(
+        "assigned_bed",
+        instances["Bed_B2_01"]
+    )
 
-    # =================================================
-    # RETURN ALL FRAMES
-    # =================================================
-
-    classes = {
-        "Person": Person,
-        "Patient": Patient,
-        "OutPatient": OutPatient,
-        "InPatient": InPatient,
-        "ICUPatient": ICUPatient,
-        "HospitalStaff": HospitalStaff,
-        "Doctor": Doctor,
-        "Nurse": Nurse,
-        "AdminStaff": AdminStaff,
-        "StaffPatient": StaffPatient,
-        "Ward": Ward,
-        "Bed": Bed,
-        "Department": Department,
-        "Appointment": Appointment
-    }
-
-    instances = {
-        "Dr_Mehta": Dr_Mehta,
-        "Ward_B2": Ward_B2,
-        "Ravi_ICU": Ravi_ICU,
-        "Bed_B2_01": Bed_B2_01,
-        "Cardiology": Cardiology
-    }
+    instances["Ward_B2"].add_to_slot(
+        "beds_occupied",
+        instances["Bed_B2_01"]
+    )
 
     return {
         "classes": classes,
