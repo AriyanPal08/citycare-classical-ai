@@ -1,5 +1,5 @@
 
-from frame_engine import Frame, Slot
+from src.frame_engine import Frame, Slot
 
 
 # 1. Create the Person frame
